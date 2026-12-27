@@ -102,7 +102,7 @@ class MainActivity : ThemedActivity(),
                 null
             )
         }
-        binding.stats.setOnClickListener { if (DataStore.serviceState.connected) binding.stats.testConnection() }
+        binding.stats.setOnClickListener { if (DataStore.serviceState.connected) binding.stats.retest() }
 
         setContentView(binding.root)
         currentMainFragment =

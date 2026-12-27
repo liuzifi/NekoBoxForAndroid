@@ -98,4 +98,10 @@
     <string name="card_style">卡片</string>
     <string name="card_style_classic">經典</string>
     <string name="card_style_stroke">描邊</string>
+    <string name="retest">重新測試</string>
+    <string name="status_handshake_https">HTTPS 握手延遲</string>
+    <string name="status_handshake_http">HTTP 握手延遲</string>
+    <string name="landing_ip_querying">正在查詢落地 IP…</string>
+    <string name="landing_ip_node_exit">節點出口</string>
+    <string name="landing_ip_fallback">%1$s %2$s（點擊重試）</string>
 </resources>

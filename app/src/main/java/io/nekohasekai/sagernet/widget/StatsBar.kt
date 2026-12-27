@@ -5,6 +5,7 @@ import android.content.Context
 import android.text.format.Formatter
 import android.util.AttributeSet
 import android.view.View
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.appcompat.widget.TooltipCompat
 import androidx.coordinatorlayout.widget.CoordinatorLayout
@@ -16,6 +17,7 @@ import io.nekohasekai.sagernet.bg.BaseService
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.ktx.*
 import io.nekohasekai.sagernet.ui.MainActivity
+import io.nekohasekai.sagernet.utils.LandingIpManager
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,8 +41,11 @@ class StatsBar @JvmOverloads constructor(
     }
 
     private lateinit var statusText: TextView
+    private lateinit var statusTitleText: TextView
+    private lateinit var statusIpText: TextView
     private lateinit var txText: TextView
     private lateinit var rxText: TextView
+    private var btnRetest: ImageView? = null
     @Suppress("unused")
     private lateinit var behavior: YourBehavior
     private var currentState = BaseService.State.Idle
@@ -115,16 +120,118 @@ class StatsBar @JvmOverloads constructor(
         }
     }
 
-    override fun setOnClickListener(l: OnClickListener?) {
+    private fun initViews() {
+        if (this::statusText.isInitialized) return
         statusText = findViewById(R.id.status)
+        statusTitleText = findViewById(R.id.status_title)
+        statusIpText = findViewById(R.id.status_ip)
         txText = findViewById(R.id.tx)
         rxText = findViewById(R.id.rx)
+        statusIpText.setOnClickListener { retest() }
+        btnRetest = findViewById<ImageView>(R.id.btn_retest)?.also {
+            it.setOnClickListener { retest() }
+        }
+    }
+
+    /** Re-checks both the connection latency and the egress IP. */
+    fun retest() {
+        if (currentState != BaseService.State.Connected || !isEnabled) return
+        refreshLandingIp(forceRefresh = true)
+        testConnection()
+    }
+
+    private fun showLandingIp() {
+        initViews()
+        if (currentState != BaseService.State.Connected) {
+            statusIpText.visibility = View.GONE
+            return
+        }
+        val cached = LandingIpManager.getCachedInfo()
+        statusIpText.text = when {
+            cached != null -> cached.shortText
+            LandingIpManager.isCurrentlyQuerying() -> context.getString(R.string.landing_ip_querying)
+            else -> LandingIpManager.getProfileFallbackDisplay(DataStore.selectedProxy)
+        }
+        statusIpText.visibility = View.VISIBLE
+    }
+
+    /**
+     * Shows the egress IP of the current connection: cached value if it is still fresh for the
+     * selected profile, otherwise a new lookup (the previous text stays until the first answer).
+     */
+    fun refreshLandingIp(forceRefresh: Boolean = false) {
+        initViews()
+        if (currentState != BaseService.State.Connected) return
+        val profileId = DataStore.selectedProxy
+        val cached = LandingIpManager.getCachedInfo()
+        if (!forceRefresh && cached != null && LandingIpManager.cachedProfileId == profileId) {
+            showLandingIp()
+            return
+        }
+        if (forceRefresh || cached == null) {
+            statusIpText.setText(R.string.landing_ip_querying)
+            statusIpText.visibility = View.VISIBLE
+        }
+        val scope = (context as? MainActivity)?.lifecycleScope ?: return
+        scope.launch {
+            LandingIpManager.queryLandingIp(profileId, forceRefresh) { info ->
+                // called on a worker thread as soon as a (better) answer arrives
+                statusIpText.post {
+                    if (currentState == BaseService.State.Connected) {
+                        statusIpText.text = info.shortText
+                        statusIpText.visibility = View.VISIBLE
+                    }
+                }
+            }
+            showLandingIp() // success -> cached text, failure -> region guess + retry hint
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        initViews()
+    }
+
+    override fun setOnClickListener(l: OnClickListener?) {
+        initViews()
         super.setOnClickListener(l)
     }
 
+    /** Plain one-line status; hides the latency caption that only goes with a measured value. */
     private fun setStatus(text: CharSequence) {
+        initViews()
+        statusTitleText.visibility = View.GONE
         statusText.text = text
         TooltipCompat.setTooltipText(this, text)
+    }
+
+    @SuppressLint("SetTextI18n")
+    /** Measured latency: small caption ("HTTPS handshake") above a bold "123ms". */
+    private fun setLatency(elapsed: Int) {
+        initViews()
+        statusTitleText.setText(
+            if (DataStore.connectionTestURL.startsWith("https://")) {
+                R.string.status_handshake_https
+            } else {
+                R.string.status_handshake_http
+            }
+        )
+        statusTitleText.visibility = View.VISIBLE
+        statusText.text = "${elapsed}ms"
+        TooltipCompat.setTooltipText(
+            this, app.getString(
+                if (DataStore.connectionTestURL.startsWith("https://")) {
+                    R.string.connection_test_available
+                } else {
+                    R.string.connection_test_available_http
+                }, elapsed
+            )
+        )
+    }
+
+    private fun updateRetestButton() {
+        btnRetest?.visibility =
+            if (currentState == BaseService.State.Connected) View.VISIBLE else View.GONE
     }
 
     private fun updateHideOnScroll() {
@@ -275,11 +382,16 @@ class StatsBar @JvmOverloads constructor(
     }
 
     fun changeState(state: BaseService.State) {
+        initViews()
         currentState = state
         updateHideOnScroll()
+        updateRetestButton()
         if (state == BaseService.State.Connected) {
             setStatus(app.getText(R.string.vpn_connected))
+            refreshLandingIp()
         } else {
+            LandingIpManager.clearCache()
+            statusIpText.visibility = View.GONE
             updateSpeed(0, 0)
             setStatus(
                 context.getText(
@@ -309,29 +421,28 @@ class StatsBar @JvmOverloads constructor(
 
     fun testConnection() {
         val activity = context as MainActivity
+        initViews()
         isEnabled = false
+        btnRetest?.apply {
+            isEnabled = false
+            animate().rotationBy(360f).setDuration(400).start()
+        }
         setStatus(app.getText(R.string.connection_test_testing))
         runOnDefaultDispatcher {
             try {
                 val elapsed = activity.urlTest()
                 onMainDispatcher {
                     isEnabled = true
-                    setStatus(
-                        app.getString(
-                            if (DataStore.connectionTestURL.startsWith("https://")) {
-                                R.string.connection_test_available
-                            } else {
-                                R.string.connection_test_available_http
-                            }, elapsed
-                        )
-                    )
+                    btnRetest?.isEnabled = true
+                    setLatency(elapsed)
                 }
 
             } catch (e: Exception) {
                 Logs.w(e.toString())
                 onMainDispatcher {
                     isEnabled = true
-                    setStatus(app.getText(R.string.connection_test_testing))
+                    btnRetest?.isEnabled = true
+                    setStatus(app.getText(R.string.connection_test_fail))
 
                     activity.snackbar(
                         app.getString(

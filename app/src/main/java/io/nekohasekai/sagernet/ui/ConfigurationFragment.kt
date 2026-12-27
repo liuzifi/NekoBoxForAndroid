@@ -7,10 +7,13 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.OpenableColumns
+import android.text.InputType
 import android.text.SpannableStringBuilder
 import android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+import android.text.TextUtils
 import android.text.format.Formatter
 import android.text.style.ForegroundColorSpan
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.Menu
@@ -19,6 +22,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -31,6 +36,7 @@ import androidx.core.net.toUri
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import androidx.core.view.size
+import androidx.core.widget.TextViewCompat
 import kotlinx.coroutines.delay
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
@@ -71,6 +77,7 @@ import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.SubscriptionFoundException
 import io.nekohasekai.sagernet.ktx.alert
 import io.nekohasekai.sagernet.ktx.app
+import io.nekohasekai.sagernet.ktx.decodeBase64UrlSafe
 import io.nekohasekai.sagernet.ktx.dp2px
 import io.nekohasekai.sagernet.ktx.getColorAttr
 import io.nekohasekai.sagernet.ktx.getColour
@@ -103,6 +110,7 @@ import io.nekohasekai.sagernet.ui.profile.TrojanSettingsActivity
 import io.nekohasekai.sagernet.ui.profile.TuicSettingsActivity
 import io.nekohasekai.sagernet.ui.profile.VMessSettingsActivity
 import io.nekohasekai.sagernet.ui.profile.WireGuardSettingsActivity
+import io.nekohasekai.sagernet.utils.SearchMatcher
 import io.nekohasekai.sagernet.widget.QRCodeDialog
 import io.nekohasekai.sagernet.widget.UndoSnackbarManager
 import kotlinx.coroutines.CancellationException
@@ -140,6 +148,7 @@ import kotlin.collections.set
 import androidx.appcompat.app.AlertDialog
 import io.nekohasekai.sagernet.database.SubscriptionBean
 import kotlin.math.abs
+import kotlin.math.ceil
 
 class ConfigurationFragment @JvmOverloads constructor(
     val select: Boolean = false, val selectedItem: ProxyEntity? = null, val titleRes: Int = 0
@@ -154,10 +163,15 @@ class ConfigurationFragment @JvmOverloads constructor(
     }
 
     lateinit var adapter: GroupPagerAdapter
+    lateinit var groupTabContainer: View
     lateinit var tabLayout: TabLayout
     lateinit var groupPager: ViewPager2
 
     val alwaysShowAddress by lazy { DataStore.alwaysShowAddress }
+
+    private var currentSearchQuery = ""
+    private var filteredGroupIds: Set<Long>? = null
+    private var searchViewRef: SearchView? = null
 
     @Volatile
     private var selectedProxySnapshot = selectedItem?.id ?: 0L
@@ -302,8 +316,92 @@ class ConfigurationFragment @JvmOverloads constructor(
     }
 
     override fun onQueryTextChange(query: String): Boolean {
-        getCurrentGroupFragment()?.adapter?.filter(query)
+        currentSearchQuery = query.trim()
+        applyGroupFilter()
+        val fragments = HashSet<GroupFragment>(adapter.groupFragments.values)
+        getCurrentGroupFragment()?.let { fragments.add(it) }
+        fragments.forEach { fragment ->
+            fragment.adapter?.filter(currentSearchQuery)
+        }
         return false
+    }
+
+    private fun applyGroupFilter() {
+        val query = currentSearchQuery
+        val matchedIds = if (query.isEmpty()) {
+            null
+        } else {
+            adapter.groupList.filter {
+                SearchMatcher.matches(it.displayName(), query)
+            }.map { it.id }.toSet().takeIf { it.isNotEmpty() }
+        }
+        filteredGroupIds = matchedIds
+        groupPager.isUserInputEnabled = matchedIds == null
+        updateGroupTabVisibility()
+        if (matchedIds != null) {
+            val currentGroupId = adapter.groupList.getOrNull(groupPager.currentItem)?.id
+            if (currentGroupId == null || currentGroupId !in matchedIds) {
+                val targetIndex = adapter.groupList.indexOfFirst { it.id in matchedIds }
+                if (targetIndex >= 0) {
+                    groupPager.setCurrentItem(targetIndex, false)
+                }
+            }
+        }
+    }
+
+    private fun updateGroupTabVisibility() {
+        val filter = filteredGroupIds
+        for (i in 0 until tabLayout.tabCount) {
+            val tab = tabLayout.getTabAt(i) ?: continue
+            val group = adapter.groupList.getOrNull(i)
+            tab.view.isVisible = filter == null || (group != null && group.id in filter)
+        }
+    }
+
+    private fun createGroupTabLabel(): TextView {
+        val textView = TextView(requireContext())
+        textView.id = android.R.id.text1
+        TextViewCompat.setTextAppearance(
+            textView, com.google.android.material.R.style.TextAppearance_Design_Tab
+        )
+        tabLayout.tabTextColors?.let { textView.setTextColor(it) }
+        textView.gravity = Gravity.CENTER
+        textView.maxLines = 1
+        textView.ellipsize = TextUtils.TruncateAt.END
+        textView.includeFontPadding = false
+        // Keep the tab compact: show 3 Chinese characters at most, with an ellipsis for longer names.
+        textView.maxWidth = ceil(textView.paint.measureText("中中中…")).toInt()
+        return textView
+    }
+
+    private fun showAllGroupsDialog() {
+        val allGroups = adapter.groupList
+        if (allGroups.isEmpty()) return
+        val filter = filteredGroupIds
+        val visibleGroups = if (filter == null) allGroups else allGroups.filter { it.id in filter }
+        if (visibleGroups.isEmpty()) return
+
+        val labels = visibleGroups.map { it.displayName() }.toTypedArray()
+        val currentGroupId = allGroups.getOrNull(groupPager.currentItem)?.id
+        val checkedItem = visibleGroups.indexOfFirst { it.id == currentGroupId }
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.all_groups)
+            .setSingleChoiceItems(labels, checkedItem) { dialog, which ->
+                val targetId = visibleGroups[which].id
+                val targetIndex = allGroups.indexOfFirst { it.id == targetId }
+                if (targetIndex >= 0) {
+                    groupPager.setCurrentItem(targetIndex, false)
+                }
+                dialog.dismiss()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            if (checkedItem > 2) {
+                dialog.listView?.setSelection(checkedItem - 2)
+            }
+        }
+        dialog.show()
     }
 
     override fun onQueryTextSubmit(query: String): Boolean = false
@@ -340,6 +438,7 @@ class ConfigurationFragment @JvmOverloads constructor(
         }
 
         val searchView = toolbar.findViewById<SearchView>(R.id.action_search)
+        searchViewRef = searchView
         if (searchView != null) {
             searchView.setOnQueryTextListener(this)
             searchView.maxWidth = Int.MAX_VALUE
@@ -352,7 +451,11 @@ class ConfigurationFragment @JvmOverloads constructor(
         }
 
         groupPager = view.findViewById(R.id.group_pager)
+        groupTabContainer = view.findViewById(R.id.group_tab_container)
         tabLayout = view.findViewById(R.id.group_tab)
+        view.findViewById<View>(R.id.group_all_button).setOnClickListener {
+            showAllGroupsDialog()
+        }
         adapter = GroupPagerAdapter()
         ProfileManager.addListener(adapter)
         GroupManager.addListener(adapter)
@@ -362,7 +465,13 @@ class ConfigurationFragment @JvmOverloads constructor(
 
         TabLayoutMediator(tabLayout, groupPager) { tab, position ->
             if (adapter.groupList.size > position) {
-                tab.text = adapter.groupList[position].displayName()
+                val group = adapter.groupList[position]
+                if (tab.customView == null) {
+                    tab.setCustomView(createGroupTabLabel())
+                }
+                tab.text = group.displayName()
+                val filter = filteredGroupIds
+                tab.view.isVisible = filter == null || group.id in filter
             }
             tab.view.setOnLongClickListener { // clear toast
                 true
@@ -507,7 +616,7 @@ class ConfigurationFragment @JvmOverloads constructor(
     }
 
     private fun fetchAirportName(link: String): String? {
-        if (!link.startsWith("http")) return null
+        if (!isDirectHttpUrl(link)) return null
         val client = Libcore.newHttpClient().apply {
             trySocks5(
                 DataStore.mixedPort,
@@ -553,12 +662,148 @@ class ConfigurationFragment @JvmOverloads constructor(
 
     private fun decodeProfileTitle(header: String): String {
         if (header.isBlank()) return ""
-        val title = header.trim()
-        return try {
-            URLDecoder.decode(title, "UTF-8")
-        } catch (e: Exception) {
-            title
+        var title = header.trim()
+        if (title.startsWith("base64:")) {
+            title = runCatching {
+                title.removePrefix("base64:").trim().decodeBase64UrlSafe()
+            }.getOrDefault("").trim()
+        } else {
+            title = try {
+                URLDecoder.decode(title, "UTF-8")
+            } catch (e: Exception) {
+                title
+            }
         }
+        return title
+    }
+
+    private fun showImportFromUrlDialog() {
+        val editText = EditText(requireContext()).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            hint = getString(R.string.import_url_hint)
+            maxLines = 1
+            setSingleLine(true)
+        }
+        val container = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            val horizontal = dp2px(24)
+            setPadding(horizontal, dp2px(8), horizontal, 0)
+            addView(
+                editText,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.action_import_url)
+            .setView(container)
+            .setPositiveButton(android.R.string.ok, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val url = editText.text.toString().trim()
+                if (url.isEmpty()) {
+                    editText.error = getString(R.string.import_url_empty)
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                importFromUrl(url)
+            }
+            editText.requestFocus()
+            dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        }
+        dialog.show()
+    }
+
+    private fun isDirectHttpUrl(url: String): Boolean {
+        return url.startsWith("http://", ignoreCase = true) ||
+            url.startsWith("https://", ignoreCase = true)
+    }
+
+    private fun looksLikeHttpProxyUrl(url: String): Boolean {
+        val uri = Uri.parse(url)
+        val hasExplicitPort = uri.port != -1
+        val hasCredentials = !uri.userInfo.isNullOrEmpty()
+        val hasPathOrQuery = !uri.query.isNullOrEmpty() ||
+            (!uri.path.isNullOrEmpty() && uri.path != "/")
+        return (hasExplicitPort || hasCredentials) && !hasPathOrQuery
+    }
+
+    private fun importFromUrl(url: String) {
+        runOnDefaultDispatcher {
+            try {
+                if (isDirectHttpUrl(url) && !looksLikeHttpProxyUrl(url)) {
+                    importSubscriptionFromUrl(url)
+                    return@runOnDefaultDispatcher
+                }
+                val proxies = RawUpdater.parseRaw(url)
+                if (!proxies.isNullOrEmpty()) {
+                    import(proxies)
+                    return@runOnDefaultDispatcher
+                }
+                onMainDispatcher {
+                    if (isAdded) snackbar(getString(R.string.no_proxies_found)).show()
+                }
+            } catch (e: SubscriptionFoundException) {
+                importSubscriptionFromUrl(e.link)
+            } catch (e: Exception) {
+                Logs.w(e)
+                onMainDispatcher {
+                    if (isAdded) snackbar(e.readableMessage).show()
+                }
+            }
+        }
+    }
+
+    private suspend fun importSubscriptionFromUrl(rawLink: String) {
+        if (rawLink.startsWith("sn://", ignoreCase = true)) {
+            onMainDispatcher {
+                val main = activity as? MainActivity
+                if (main != null) {
+                    main.importSubscription(rawLink.toUri())
+                }
+            }
+            return
+        }
+
+        val direct = isDirectHttpUrl(rawLink)
+        val subscriptionUri = Uri.parse(rawLink)
+        val subscriptionLink = if (direct) {
+            rawLink
+        } else {
+            subscriptionUri.getQueryParameter("url")?.takeIf { it.isNotBlank() } ?: rawLink
+        }
+        val explicitName = if (direct) null else {
+            subscriptionUri.getQueryParameter("name")?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        if (!isDirectHttpUrl(subscriptionLink)) {
+            onMainDispatcher {
+                if (isAdded) snackbar(getString(R.string.no_proxies_found)).show()
+            }
+            return
+        }
+
+        onMainDispatcher {
+            if (isAdded) snackbar(getString(R.string.import_url_fetching)).show()
+        }
+        val link = subscriptionLink.trim()
+        val airportName = explicitName ?: withTimeoutOrNull(5_000L) {
+            withContext(Dispatchers.IO) { fetchAirportName(link) }
+        }?.trim()?.takeIf { it.isNotEmpty() }
+        val groupName = airportName ?: ("Subscription #" + System.currentTimeMillis())
+
+        val group = ProxyGroup(type = GroupType.SUBSCRIPTION)
+        val subscription = SubscriptionBean()
+        group.subscription = subscription
+        subscription.link = link
+        subscription.autoUpdate = false
+        group.name = groupName
+
+        GroupManager.createGroup(group)
+        GroupUpdater.startUpdate(group, true)
     }
 
     override fun onMenuItemClick(item: MenuItem): Boolean {
@@ -621,6 +866,10 @@ class ConfigurationFragment @JvmOverloads constructor(
 
             R.id.action_import_file -> {
                 startFilesForResult(importFile, "*/*")
+            }
+
+            R.id.action_import_url -> {
+                showImportFromUrlDialog()
             }
 
             R.id.action_new_socks -> {
@@ -714,6 +963,17 @@ class ConfigurationFragment @JvmOverloads constructor(
                     runOnLifecycleDispatcher {
                         GroupUpdater.startUpdate(group, true)
                     }
+                }
+            }
+
+            R.id.action_edit_current_group -> {
+                val group = DataStore.currentGroup()
+                if (group.ungrouped) {
+                    snackbar(R.string.group_ungrouped_not_editable).show()
+                } else {
+                    startActivity(Intent(requireContext(), GroupSettingsActivity::class.java).apply {
+                        putExtra(GroupSettingsActivity.EXTRA_GROUP_ID, group.id)
+                    })
                 }
             }
 
@@ -1269,8 +1529,11 @@ class ConfigurationFragment @JvmOverloads constructor(
                                 if (newSelectedGroupIndex != null) {
                                     groupPager.setCurrentItem(selectedGroupIndex, false)
                                 }
+                                if (currentSearchQuery.isNotEmpty()) {
+                                    applyGroupFilter()
+                                }
                                 val hideTab = groupList.size < 2
-                                tabLayout.isGone = hideTab
+                                groupTabContainer.isGone = hideTab
                                 toolbar.elevation = if (hideTab) 0F else dp2px(4).toFloat()
                                 if (!select) {
                                     groupPager.registerOnPageChangeCallback(updateSelectedCallback)
@@ -1310,10 +1573,13 @@ class ConfigurationFragment @JvmOverloads constructor(
 
         override suspend fun groupAdd(group: ProxyGroup) {
             tabLayout.post {
+                if (currentSearchQuery.isNotEmpty()) {
+                    searchViewRef?.let { cancelSearch(it) }
+                }
                 groupList.add(group)
 
                 if (groupList.any { !it.ungrouped }) tabLayout.post {
-                    tabLayout.visibility = View.VISIBLE
+                    groupTabContainer.visibility = View.VISIBLE
                 }
 
                 notifyItemInserted(groupList.size - 1)
@@ -1497,6 +1763,7 @@ class ConfigurationFragment @JvmOverloads constructor(
 
             if (::configurationListView.isInitialized && configurationListView.size == 0) {
                 configurationListView.adapter = adapter
+                adapter?.activeQuery = (parentFragment as? ConfigurationFragment)?.currentSearchQuery ?: ""
                 runOnDefaultDispatcher {
                     adapter?.reloadProfiles()
                 }
@@ -1881,20 +2148,33 @@ class ConfigurationFragment @JvmOverloads constructor(
             }
 
             private val updated = HashSet<ProxyEntity>()
+            private var sortedProfileIds: List<Long> = emptyList()
+            var activeQuery: String = ""
 
             fun filter(name: String) {
-                if (name.isEmpty()) {
-                    reloadProfiles()
+                val query = name.trim()
+                activeQuery = query
+                if (query.isEmpty()) {
+                    configurationIdList.clear()
+                    configurationIdList.addAll(sortedProfileIds.filter {
+                        configurationList.containsKey(it)
+                    })
+                    notifyDataSetChanged()
                     return
                 }
-                configurationIdList.clear()
-                val lower = name.lowercase()
-                configurationIdList.addAll(configurationList.filter {
-                    it.value.displayName().lowercase().contains(lower) ||
-                            it.value.displayType().lowercase().contains(lower) ||
-                            it.value.displayAddress().lowercase().contains(lower)
-                }.keys)
+                applyFilter(query)
                 notifyDataSetChanged()
+            }
+
+            private fun applyFilter(query: String) {
+                val lower = query.lowercase()
+                configurationIdList.clear()
+                configurationIdList.addAll(sortedProfileIds.filter { id ->
+                    val profile = configurationList[id] ?: return@filter false
+                    SearchMatcher.matches(profile.displayName(), query) ||
+                            profile.displayType().lowercase().contains(lower) ||
+                            profile.displayAddress().lowercase().contains(lower)
+                })
             }
 
             fun move(from: Int, to: Int) {
@@ -2131,10 +2411,15 @@ class ConfigurationFragment @JvmOverloads constructor(
                 }
 
                 configurationListView.post {
+                    sortedProfileIds = newProfileIds
                     configurationList.clear()
                     configurationList.putAll(newProfileMap)
                     configurationIdList.clear()
-                    configurationIdList.addAll(newProfileIds)
+                    if (activeQuery.isEmpty()) {
+                        configurationIdList.addAll(newProfileIds)
+                    } else {
+                        applyFilter(activeQuery)
+                    }
                     notifyDataSetChanged()
 
                     if (selectedProfileIndex != -1) {
@@ -2563,6 +2848,9 @@ class ConfigurationFragment @JvmOverloads constructor(
         }
 
     private fun cancelSearch(searchView: SearchView) {
+        if (currentSearchQuery.isNotEmpty()) {
+            onQueryTextChange("")
+        }
         searchView.onActionViewCollapsed()
         searchView.clearFocus()
     }

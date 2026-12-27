@@ -9,6 +9,7 @@
     <string name="logcat">匯出 debug 所需資訊</string>
     <string name="menu_configuration">設定檔</string>
     <string name="menu_group">群組</string>
+    <string name="all_groups">全部群組</string>
     <string name="menu_about">關於</string>
     <string name="quick_toggle">切換</string>
     <string name="quick_enable">啟用</string>
@@ -129,6 +130,10 @@
     <string name="action_export_clipboard">匯出至剪貼簿</string>
     <string name="action_import">自剪貼簿匯入</string>
     <string name="action_import_file">自檔案匯入</string>
+    <string name="action_import_url">從 URL 位址匯入</string>
+    <string name="import_url_hint">訂閱或節點連結</string>
+    <string name="import_url_empty">請輸入 URL 位址</string>
+    <string name="import_url_fetching">正在取得訂閱資訊…</string>
     <string name="action_export_msg">匯出成功！</string>
     <string name="action_export_err">匯出失敗。</string>
     <string name="action_import_msg">匯入成功！</string>
@@ -529,6 +534,7 @@
     <string name="http_upgrade_path">HTTPUpgrade 路徑</string>
     <string name="update_current_subscription">更新當前組訂閱</string>
     <string name="group_not_subscription">組型別不是訂閱</string>
+    <string name="group_ungrouped_not_editable">預設分組不可編輯</string>
     <string name="allow_insecure_on_request_sum">更新訂閱的時候允許不安全的連線</string>
     <string name="global_allow_insecure">總是跳過 TLS 證書驗證</string>
     <string name="fragment_settings">分片設定</string>
@@ -611,4 +617,10 @@
     <string name="snell_reuse_summary">僅 v4-v6</string>
     <string name="snell_quic_proxy">QUIC Proxy 模式</string>
     <string name="snell_quic_proxy_summary">僅 v6：舊版 v5 QUIC Proxy 相容</string>
+    <string name="retest">重新測試</string>
+    <string name="status_handshake_https">HTTPS 握手延遲</string>
+    <string name="status_handshake_http">HTTP 握手延遲</string>
+    <string name="landing_ip_querying">正在查詢落地 IP…</string>
+    <string name="landing_ip_node_exit">節點出口</string>
+    <string name="landing_ip_fallback">%1$s %2$s（點擊重試）</string>
 </resources>

@@ -12,6 +12,7 @@
     <string name="logcat">Export debug information</string>
     <string name="menu_configuration">Configuration</string>
     <string name="menu_group">Group</string>
+    <string name="all_groups">All groups</string>
     <string name="menu_about">About</string>
     <string name="theme">Theme</string>
     <string name="document">Document</string>
@@ -268,6 +269,10 @@
     <string name="action_export">Export</string>
     <string name="action_import">Import from Clipboard</string>
     <string name="action_import_file">Import from file</string>
+    <string name="action_import_url">Import from URL</string>
+    <string name="import_url_hint">Subscription or proxy URL</string>
+    <string name="import_url_empty">Please enter a URL</string>
+    <string name="import_url_fetching">Fetching subscription info…</string>
     <string name="action_export_msg">Successfully export!</string>
     <string name="action_export_err">Failed to export.</string>
     <string name="action_import_msg">Successfully import!</string>
@@ -612,6 +617,7 @@
     <string name="http_upgrade_path">HTTPUpgrade Path</string>
     <string name="update_current_subscription">Update current Group\'s subscription</string>
     <string name="group_not_subscription">Group type is not subscription</string>
+    <string name="group_ungrouped_not_editable">Default group cannot be edited</string>
     <string name="allow_insecure_on_request_sum">Disable certificate checking when updating
         subscriptions</string>
     <string name="global_allow_insecure">Always allow insecure</string>
@@ -696,4 +702,10 @@
     <string name="snell_quic_proxy_summary">v6 only: legacy v5 QUIC Proxy compatibility</string>
     <string name="snell_reuse_summary">v4-v6 only</string>
 
+    <string name="retest">Retest</string>
+    <string name="status_handshake_https">HTTPS handshake</string>
+    <string name="status_handshake_http">HTTP handshake</string>
+    <string name="landing_ip_querying">Querying landing IP…</string>
+    <string name="landing_ip_node_exit">Node exit</string>
+    <string name="landing_ip_fallback">%1$s %2$s (tap to retry)</string>
 </resources>
