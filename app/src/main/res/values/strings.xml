@@ -13,6 +13,8 @@
     <string name="menu_configuration">Configuration</string>
     <string name="menu_group">Group</string>
     <string name="all_groups">All groups</string>
+    <string name="all_groups_search_hint">Search groups</string>
+    <string name="all_groups_empty">No matching groups</string>
     <string name="menu_about">About</string>
     <string name="theme">Theme</string>
     <string name="document">Document</string>
@@ -35,6 +37,11 @@
     <string name="group_create_subscription">Create subscription</string>
     <string name="update_all_subscription">Update all subscriptions</string>
     <string name="group_edit">Edit group</string>
+    <string name="group_move_top">Move to top</string>
+    <string name="group_move_bottom">Move to bottom</string>
+    <string name="group_delete">Delete group</string>
+    <string name="group_ungrouped_not_movable">Default group cannot be moved</string>
+    <string name="group_ungrouped_not_deletable">Default group cannot be deleted</string>
     <string name="group_edit_subscription">Edit subscription</string>
     <string name="layout">Layout</string>
     <string name="layout_single_column">Single column</string>
@@ -649,6 +656,21 @@
     <string name="webdav_server_error">Server error</string>
     <string name="webdav_connect_failed">Connection failed with code: %d</string>
     <string name="webdav_create_dir_failed">Failed to create or access backup directory</string>
+    <string name="webdav_servers">WebDAV Servers</string>
+    <string name="webdav_add_server">Add Server Address</string>
+    <string name="webdav_add_server_summary">Add a WebDAV address for backup</string>
+    <string name="webdav_edit_server">Edit Server Address</string>
+    <string name="webdav_server_name">Name (optional)</string>
+    <string name="webdav_invalid_server">Please enter a valid http:// or https:// address</string>
+    <string name="webdav_delete_server">Delete Server Address</string>
+    <string name="webdav_delete_server_confirm">Delete %s?</string>
+    <string name="webdav_no_servers">No WebDAV server configured</string>
+    <string name="webdav_no_servers_summary">Tap Add Server Address to add one</string>
+    <string name="webdav_test_all_summary">Test connection to all configured servers</string>
+    <string name="webdav_test_result_title">Connection Test Results</string>
+    <string name="webdav_backup_multi_success">Backup to %d WebDAV servers successful</string>
+    <string name="webdav_backup_partial" formatted="false">Succeeded: %1$d, Failed: %2$d\n%3$s</string>
+    <string name="webdav_restore_select_server">Select WebDAV server to restore from</string>
     <string name="global_mode">Global Mode</string>
     <string name="global_mode_summary">Bypass all routing rules and proxy all traffic through current node</string>
     <string name="mux_preference">Mulitplex</string>

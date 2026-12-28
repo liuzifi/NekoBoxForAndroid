@@ -12,6 +12,8 @@
     <string name="project">項目</string>
     <string name="oss_licenses">開放源碼授權條款</string>
     <string name="menu_group">分組</string>
+    <string name="all_groups_search_hint">搜尋分組</string>
+    <string name="all_groups_empty">沒有符合的分組</string>
     <string name="group_name">分組名稱</string>
     <string name="group_status_empty_subscription">尚未更新</string>
     <string name="group_no_difference">%s: 沒有變化</string>
@@ -78,6 +80,11 @@
     <string name="quick_enable">啟用</string>
     <string name="quick_disable">停用</string>
     <string name="group_edit">編輯</string>
+    <string name="group_move_top">置頂</string>
+    <string name="group_move_bottom">置底</string>
+    <string name="group_delete">移除分組</string>
+    <string name="group_ungrouped_not_movable">預設分組不可移動</string>
+    <string name="group_ungrouped_not_deletable">預設分組不可移除</string>
     <string name="cag_ws">WebSocket 設定</string>
     <string name="show_direct_speed">顯示直連速度</string>
     <string name="security_settings">安全設定</string>

@@ -336,6 +336,20 @@ class GroupFragment : ToolbarFragment(R.layout.layout_group),
             }
 
             when (item.itemId) {
+                R.id.action_group_pin_top -> {
+                    runOnDefaultDispatcher {
+                        GroupManager.moveGroupToTop(proxyGroup.id)
+                        groupAdapter.reload()
+                    }
+                }
+
+                R.id.action_group_pin_bottom -> {
+                    runOnDefaultDispatcher {
+                        GroupManager.moveGroupToBottom(proxyGroup.id)
+                        groupAdapter.reload()
+                    }
+                }
+
                 R.id.action_universal_qr -> {
                     QRCodeDialog(
                         proxyGroup.toUniversalLink(), proxyGroup.displayName()
@@ -405,6 +419,10 @@ class GroupFragment : ToolbarFragment(R.layout.layout_group),
 
                 if (proxyGroup.type != GroupType.SUBSCRIPTION) {
                     popup.menu.removeItem(R.id.action_share_subscription)
+                }
+                if (proxyGroup.ungrouped) {
+                    popup.menu.removeItem(R.id.action_group_pin_top)
+                    popup.menu.removeItem(R.id.action_group_pin_bottom)
                 }
                 popup.setOnMenuItemClickListener(this)
                 popup.show()

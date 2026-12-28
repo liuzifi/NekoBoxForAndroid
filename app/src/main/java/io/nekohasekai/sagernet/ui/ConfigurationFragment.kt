@@ -7,10 +7,12 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.OpenableColumns
+import android.text.Editable
 import android.text.InputType
 import android.text.SpannableStringBuilder
 import android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.text.format.Formatter
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
@@ -23,9 +25,11 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.widget.PopupMenu
@@ -170,7 +174,6 @@ class ConfigurationFragment @JvmOverloads constructor(
     val alwaysShowAddress by lazy { DataStore.alwaysShowAddress }
 
     private var currentSearchQuery = ""
-    private var filteredGroupIds: Set<Long>? = null
     private var searchViewRef: SearchView? = null
 
     @Volatile
@@ -317,44 +320,16 @@ class ConfigurationFragment @JvmOverloads constructor(
 
     override fun onQueryTextChange(query: String): Boolean {
         currentSearchQuery = query.trim()
-        applyGroupFilter()
-        val fragments = HashSet<GroupFragment>(adapter.groupFragments.values)
-        getCurrentGroupFragment()?.let { fragments.add(it) }
-        fragments.forEach { fragment ->
-            fragment.adapter?.filter(currentSearchQuery)
-        }
+        applyProfileFilter()
         return false
     }
 
-    private fun applyGroupFilter() {
+    private fun applyProfileFilter() {
         val query = currentSearchQuery
-        val matchedIds = if (query.isEmpty()) {
-            null
-        } else {
-            adapter.groupList.filter {
-                SearchMatcher.matches(it.displayName(), query)
-            }.map { it.id }.toSet().takeIf { it.isNotEmpty() }
-        }
-        filteredGroupIds = matchedIds
-        groupPager.isUserInputEnabled = matchedIds == null
-        updateGroupTabVisibility()
-        if (matchedIds != null) {
-            val currentGroupId = adapter.groupList.getOrNull(groupPager.currentItem)?.id
-            if (currentGroupId == null || currentGroupId !in matchedIds) {
-                val targetIndex = adapter.groupList.indexOfFirst { it.id in matchedIds }
-                if (targetIndex >= 0) {
-                    groupPager.setCurrentItem(targetIndex, false)
-                }
-            }
-        }
-    }
-
-    private fun updateGroupTabVisibility() {
-        val filter = filteredGroupIds
-        for (i in 0 until tabLayout.tabCount) {
-            val tab = tabLayout.getTabAt(i) ?: continue
-            val group = adapter.groupList.getOrNull(i)
-            tab.view.isVisible = filter == null || (group != null && group.id in filter)
+        val fragments = HashSet<GroupFragment>(adapter.groupFragments.values)
+        getCurrentGroupFragment()?.let { fragments.add(it) }
+        fragments.forEach { fragment ->
+            fragment.adapter?.filter(query)
         }
     }
 
@@ -375,30 +350,106 @@ class ConfigurationFragment @JvmOverloads constructor(
     }
 
     private fun showAllGroupsDialog() {
-        val allGroups = adapter.groupList
+        val allGroups = ArrayList(adapter.groupList)
         if (allGroups.isEmpty()) return
-        val filter = filteredGroupIds
-        val visibleGroups = if (filter == null) allGroups else allGroups.filter { it.id in filter }
-        if (visibleGroups.isEmpty()) return
 
-        val labels = visibleGroups.map { it.displayName() }.toTypedArray()
+        val context = requireContext()
+        val editText = EditText(context).apply {
+            hint = getString(R.string.all_groups_search_hint)
+            inputType = InputType.TYPE_CLASS_TEXT
+            setSingleLine(true)
+        }
+        val listView = ListView(context).apply {
+            choiceMode = ListView.CHOICE_MODE_SINGLE
+        }
+        val emptyView = TextView(context).apply {
+            gravity = Gravity.CENTER
+            setText(R.string.all_groups_empty)
+            setTextColor(context.getColorAttr(android.R.attr.textColorSecondary))
+            visibility = View.GONE
+        }
+        val listHeight = minOf(dp2px(320), (resources.displayMetrics.heightPixels * 0.45f).toInt())
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val horizontal = dp2px(24)
+            setPadding(horizontal, dp2px(8), horizontal, 0)
+            addView(
+                editText,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+            addView(
+                listView,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    listHeight
+                )
+            )
+            addView(
+                emptyView,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    listHeight
+                )
+            )
+        }
+
+        val labels = ArrayList<String>()
+        val listAdapter = ArrayAdapter(
+            context,
+            android.R.layout.simple_list_item_single_choice,
+            labels
+        )
+        listView.adapter = listAdapter
+        listView.emptyView = emptyView
+
         val currentGroupId = allGroups.getOrNull(groupPager.currentItem)?.id
-        val checkedItem = visibleGroups.indexOfFirst { it.id == currentGroupId }
-        val dialog = MaterialAlertDialogBuilder(requireContext())
-            .setTitle(R.string.all_groups)
-            .setSingleChoiceItems(labels, checkedItem) { dialog, which ->
-                val targetId = visibleGroups[which].id
-                val targetIndex = allGroups.indexOfFirst { it.id == targetId }
-                if (targetIndex >= 0) {
-                    groupPager.setCurrentItem(targetIndex, false)
-                }
-                dialog.dismiss()
+        var filteredGroups: List<ProxyGroup> = allGroups
+        fun render(query: String) {
+            val trimmed = query.trim()
+            filteredGroups = if (trimmed.isEmpty()) {
+                allGroups
+            } else {
+                allGroups.filter { SearchMatcher.matches(it.displayName(), trimmed) }
             }
+            labels.clear()
+            labels.addAll(filteredGroups.map { it.displayName() })
+            val checkedIndex = filteredGroups.indexOfFirst { it.id == currentGroupId }
+            listView.clearChoices()
+            listAdapter.notifyDataSetChanged()
+            if (checkedIndex >= 0) {
+                listView.setItemChecked(checkedIndex, true)
+            }
+        }
+        render("")
+
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.all_groups)
+            .setView(container)
             .setNegativeButton(android.R.string.cancel, null)
             .create()
+
+        listView.setOnItemClickListener { _, _, position, _ ->
+            val group = filteredGroups.getOrNull(position) ?: return@setOnItemClickListener
+            val targetIndex = allGroups.indexOfFirst { it.id == group.id }
+            if (targetIndex >= 0) {
+                groupPager.setCurrentItem(targetIndex, false)
+            }
+            dialog.dismiss()
+        }
+        editText.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                render(s?.toString().orEmpty())
+            }
+        })
         dialog.setOnShowListener {
-            if (checkedItem > 2) {
-                dialog.listView?.setSelection(checkedItem - 2)
+            val checkedIndex = filteredGroups.indexOfFirst { it.id == currentGroupId }
+            if (checkedIndex > 2) {
+                listView.setSelection(checkedIndex - 2)
             }
         }
         dialog.show()
@@ -470,8 +521,6 @@ class ConfigurationFragment @JvmOverloads constructor(
                     tab.setCustomView(createGroupTabLabel())
                 }
                 tab.text = group.displayName()
-                val filter = filteredGroupIds
-                tab.view.isVisible = filter == null || group.id in filter
             }
             tab.view.setOnLongClickListener { // clear toast
                 true
@@ -806,6 +855,25 @@ class ConfigurationFragment @JvmOverloads constructor(
         GroupUpdater.startUpdate(group, true)
     }
 
+    private fun moveCurrentGroup(toTop: Boolean) {
+        val group = DataStore.currentGroup()
+        if (group.ungrouped) {
+            snackbar(R.string.group_ungrouped_not_movable).show()
+            return
+        }
+        runOnDefaultDispatcher {
+            if (toTop) {
+                GroupManager.moveGroupToTop(group.id)
+            } else {
+                GroupManager.moveGroupToBottom(group.id)
+            }
+            onMainDispatcher {
+                if (!isAdded) return@onMainDispatcher
+                adapter.reload(now = true)
+            }
+        }
+    }
+
     override fun onMenuItemClick(item: MenuItem): Boolean {
         when (item.itemId) {
             R.id.action_scan_qr_code -> {
@@ -974,6 +1042,39 @@ class ConfigurationFragment @JvmOverloads constructor(
                     startActivity(Intent(requireContext(), GroupSettingsActivity::class.java).apply {
                         putExtra(GroupSettingsActivity.EXTRA_GROUP_ID, group.id)
                     })
+                }
+            }
+
+            R.id.action_group_pin_top -> {
+                moveCurrentGroup(toTop = true)
+            }
+
+            R.id.action_group_pin_bottom -> {
+                moveCurrentGroup(toTop = false)
+            }
+
+            R.id.action_delete_current_group -> {
+                val group = DataStore.currentGroup()
+                if (group.ungrouped) {
+                    snackbar(R.string.group_ungrouped_not_deletable).show()
+                } else {
+                    MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(R.string.confirm)
+                        .setMessage(
+                            getString(R.string.group_delete_confirm_prompt) + "\n" + group.displayName()
+                        )
+                        .setPositiveButton(R.string.yes) { _, _ ->
+                            runOnDefaultDispatcher {
+                                GroupManager.deleteGroup(group.id)
+                                DataStore.currentGroup()
+                                onMainDispatcher {
+                                    if (!isAdded) return@onMainDispatcher
+                                    adapter.reload(now = true)
+                                }
+                            }
+                        }
+                        .setNegativeButton(R.string.no, null)
+                        .show()
                 }
             }
 
@@ -1530,7 +1631,7 @@ class ConfigurationFragment @JvmOverloads constructor(
                                     groupPager.setCurrentItem(selectedGroupIndex, false)
                                 }
                                 if (currentSearchQuery.isNotEmpty()) {
-                                    applyGroupFilter()
+                                    applyProfileFilter()
                                 }
                                 val hideTab = groupList.size < 2
                                 groupTabContainer.isGone = hideTab
@@ -1771,7 +1872,10 @@ class ConfigurationFragment @JvmOverloads constructor(
                 onViewCreated(requireView(), null)
             }
             checkOrderMenu()
-            configurationListView.requestFocus()
+            val parent = parentFragment as? ConfigurationFragment
+            if (parent == null || parent.currentSearchQuery.isEmpty()) {
+                configurationListView.requestFocus()
+            }
         }
 
         fun checkOrderMenu() {
@@ -2166,14 +2270,18 @@ class ConfigurationFragment @JvmOverloads constructor(
                 notifyDataSetChanged()
             }
 
-            private fun applyFilter(query: String) {
+            private fun profileMatches(profile: ProxyEntity, query: String): Boolean {
                 val lower = query.lowercase()
+                return SearchMatcher.matches(profile.displayName(), query) ||
+                        profile.displayType().lowercase().contains(lower) ||
+                        profile.displayAddress().lowercase().contains(lower)
+            }
+
+            private fun applyFilter(query: String) {
                 configurationIdList.clear()
                 configurationIdList.addAll(sortedProfileIds.filter { id ->
                     val profile = configurationList[id] ?: return@filter false
-                    SearchMatcher.matches(profile.displayName(), query) ||
-                            profile.displayType().lowercase().contains(lower) ||
-                            profile.displayAddress().lowercase().contains(lower)
+                    profileMatches(profile, query)
                 })
             }
 
@@ -2285,6 +2393,7 @@ class ConfigurationFragment @JvmOverloads constructor(
 
             override suspend fun onAdd(profile: ProxyEntity) {
                 if (profile.groupId != proxyGroup.id) return
+                if (activeQuery.isNotEmpty() && !profileMatches(profile, activeQuery)) return
 
                 configurationListView.post {
                     if (::undoManager.isInitialized) {

@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
     <item
+        android:id="@+id/action_group_pin_top"
+        android:title="@string/group_move_top" />
+    <item
+        android:id="@+id/action_group_pin_bottom"
+        android:title="@string/group_move_bottom" />
+    <item
         android:id="@+id/action_share_subscription"
         android:title="@string/share_subscription">
         <menu>

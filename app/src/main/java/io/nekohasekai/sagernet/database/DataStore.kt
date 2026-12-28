@@ -326,6 +326,10 @@ object DataStore : OnPreferenceDataStoreChangeListener {
         get() = configurationStore.getString("webdavPath") ?: "NekoBox"  // 设置默认值
         set(value) = configurationStore.putString("webdavPath", value)
 
+    var webdavServers: String?
+        get() = configurationStore.getString(Key.WEBDAV_SERVERS)
+        set(value) = configurationStore.putString(Key.WEBDAV_SERVERS, value)
+
     var globalMode by configurationStore.boolean(Key.GLOBAL_MODE)
 
     override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {

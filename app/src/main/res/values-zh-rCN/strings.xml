@@ -10,6 +10,8 @@
     <string name="menu_configuration">配置</string>
     <string name="menu_group">分组</string>
     <string name="all_groups">全部分组</string>
+    <string name="all_groups_search_hint">搜索分组</string>
+    <string name="all_groups_empty">没有匹配的分组</string>
     <string name="menu_about">关于</string>
     <string name="group_default">未分组</string>
     <string name="quick_toggle">切换</string>
@@ -23,6 +25,11 @@
     <string name="group_create">创建分组</string>
     <string name="group_create_subscription">添加订阅</string>
     <string name="group_edit">编辑分组</string>
+    <string name="group_move_top">置顶</string>
+    <string name="group_move_bottom">置底</string>
+    <string name="group_delete">删除分组</string>
+    <string name="group_ungrouped_not_movable">默认分组不可移动</string>
+    <string name="group_ungrouped_not_deletable">默认分组不可删除</string>
     <string name="group_edit_subscription">编辑订阅</string>
     <string name="group_status_empty">空</string>
     <string name="group_status_empty_subscription">从未更新</string>
@@ -559,6 +566,21 @@
     <string name="webdav_server_error">服务器错误</string>
     <string name="webdav_connect_failed">连接失败，错误代码：%d</string>
     <string name="webdav_create_dir_failed">无法创建或访问备份目录</string>
+    <string name="webdav_servers">服务器地址</string>
+    <string name="webdav_add_server">添加服务器地址</string>
+    <string name="webdav_add_server_summary">添加用于备份的 WebDAV 地址</string>
+    <string name="webdav_edit_server">编辑服务器地址</string>
+    <string name="webdav_server_name">名称（可选）</string>
+    <string name="webdav_invalid_server">请输入有效的 http:// 或 https:// 地址</string>
+    <string name="webdav_delete_server">删除服务器地址</string>
+    <string name="webdav_delete_server_confirm">确定删除 %s？</string>
+    <string name="webdav_no_servers">尚未配置 WebDAV 服务器</string>
+    <string name="webdav_no_servers_summary">点击“添加服务器地址”进行添加</string>
+    <string name="webdav_test_all_summary">测试所有已配置服务器的连接</string>
+    <string name="webdav_test_result_title">连接测试结果</string>
+    <string name="webdav_backup_multi_success">已成功备份到 %d 个 WebDAV 服务器</string>
+    <string name="webdav_backup_partial" formatted="false">成功：%1$d，失败：%2$d\n%3$s</string>
+    <string name="webdav_restore_select_server">选择要从哪个 WebDAV 服务器恢复</string>
     <string name="global_mode">全局模式</string>
     <string name="global_mode_summary">绕过所有路由规则,所有流量都通过当前节点</string>
     <string name="network_change_reset_connections">当网络发生变化时重置出站连接</string>

@@ -67,6 +67,35 @@ object GroupManager {
         SagerDatabase.proxyDao.updateProxy(entities)
     }
 
+    suspend fun moveGroupToTop(groupId: Long) {
+        moveGroupToEdge(groupId, toTop = true)
+    }
+
+    suspend fun moveGroupToBottom(groupId: Long) {
+        moveGroupToEdge(groupId, toTop = false)
+    }
+
+    private fun moveGroupToEdge(groupId: Long, toTop: Boolean) {
+        val groups = SagerDatabase.groupDao.allGroups().toMutableList()
+        val index = groups.indexOfFirst { it.id == groupId }
+        if (index == -1) return
+        if ((toTop && index == 0) || (!toTop && index == groups.lastIndex)) return
+
+        val moved = groups.removeAt(index)
+        if (toTop) {
+            groups.add(0, moved)
+        } else {
+            groups.add(moved)
+        }
+        groups.forEachIndexed { i, group ->
+            val newOrder = (i + 1).toLong()
+            if (group.userOrder != newOrder) {
+                group.userOrder = newOrder
+                SagerDatabase.groupDao.updateGroup(group)
+            }
+        }
+    }
+
     suspend fun postUpdate(group: ProxyGroup) {
         iterator { groupUpdated(group) }
     }

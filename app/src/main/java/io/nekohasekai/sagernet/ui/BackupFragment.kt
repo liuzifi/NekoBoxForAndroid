@@ -24,19 +24,14 @@ import io.nekohasekai.sagernet.databinding.LayoutBackupBinding
 import io.nekohasekai.sagernet.databinding.LayoutImportBinding
 import io.nekohasekai.sagernet.databinding.LayoutProgressBinding
 import io.nekohasekai.sagernet.ktx.*
+import io.nekohasekai.sagernet.utils.WebDAVClient
 import kotlinx.coroutines.delay
 import moe.matsuri.nb4a.utils.Util
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.URL
 import java.util.*
-import okhttp3.Credentials
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.toRequestBody
 import androidx.annotation.StringRes
 import com.google.android.material.snackbar.Snackbar
 import io.nekohasekai.sagernet.ktx.snackbar
@@ -44,10 +39,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import java.io.BufferedInputStream
 import java.util.zip.ZipInputStream
-import java.util.concurrent.TimeUnit
 import java.util.zip.Deflater
-import java.io.BufferedOutputStream
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 class BackupFragment : NamedFragment(R.layout.layout_backup) {
 
@@ -162,21 +154,35 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         binding.webdavSettings.setOnClickListener {
             startActivity(Intent(requireContext(), WebDAVSettingsActivity::class.java))
         }
-        
+
         binding.backupToWebdav.setOnClickListener {
-            if (DataStore.webdavServer.isNullOrEmpty()) {
+            if (WebDAVConfigStore.load().isEmpty()) {
                 showMessage(R.string.webdav_server_empty)
                 return@setOnClickListener
             }
             backupToWebDAV()
         }
-        
+
         binding.restoreFromWebdav.setOnClickListener {
-            if (DataStore.webdavServer.isNullOrEmpty()) {
+            val servers = WebDAVConfigStore.load()
+            if (servers.isEmpty()) {
                 showMessage(R.string.webdav_server_empty)
                 return@setOnClickListener
             }
-            restoreFromWebDAV()
+            if (servers.size == 1) {
+                restoreFromWebDAV(servers.first())
+            } else {
+                val labels = servers.map {
+                    "${it.displayName()}\n${it.displaySummary()}"
+                }.toTypedArray()
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.webdav_restore_select_server)
+                    .setItems(labels) { _, which ->
+                        restoreFromWebDAV(servers[which])
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
         }
     }
 
@@ -185,126 +191,66 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
             showMessage(R.string.backup_in_progress)
             return
         }
+        val servers = WebDAVConfigStore.load()
+        if (servers.isEmpty()) {
+            showMessage(R.string.webdav_server_empty)
+            return
+        }
         isBackupInProgress = true
         val activity = requireActivity()
         runOnDefaultDispatcher {
             try {
-                isWebDAVBackup = true
-                val backupData = doBackup(
-                    true,  // 备份配置和分组
-                    true,  // 备份路由规则
-                    true   // 备份设置
-                )
-                isWebDAVBackup = false
-                
-                val client = OkHttpClient()
+                val backupData = try {
+                    isWebDAVBackup = true
+                    doBackup(
+                        true,  // 备份配置和分组
+                        true,  // 备份路由规则
+                        true   // 备份设置
+                    )
+                } finally {
+                    isWebDAVBackup = false
+                }
 
-                // 规范化 URL
-                val baseUrl = DataStore.webdavServer!!.trimEnd('/')
-                val path = DataStore.webdavPath?.trim('/')?.takeIf { it.isNotEmpty() } ?: "Nekobox"
+                val client = WebDAVClient.defaultClient()
 
                 // 使用英文格式的时间戳作为文件名，修改后缀为 .zip
                 val timestamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
                 val version = BuildConfig.VERSION_NAME
                 val fileName = "nekobox_backup_${version}_$timestamp.zip"
 
-                // 确保 baseUrl 是有效的 URL
-                if (!baseUrl.startsWith("http://") && !baseUrl.startsWith("https://")) {
-                    throw Exception("Invalid server URL: must start with http:// or https://")
-                }
-
-                // 使用 HttpUrl 构建路径，避免 # 等特殊字符被当作 fragment
-                val baseHttpUrl = baseUrl.toHttpUrlOrNull()
-                    ?: throw Exception("Invalid server URL: $baseUrl")
-
-                val dirUrl = baseHttpUrl.newBuilder().apply {
-                    path.split('/').filter { it.isNotEmpty() }.forEach { segment ->
-                        addPathSegment(segment)
-                    }
-                }.build()
-
-                val fileUrl = dirUrl.newBuilder()
-                    .addPathSegment(fileName)
-                    .build()
-
-                Logs.d("WebDAV backup - Directory URL: $dirUrl")
-                Logs.d("WebDAV backup - File URL: $fileUrl")
-
-                // 先检查目录是否存在
-                val propfindRequest = Request.Builder()
-                    .url(dirUrl)
-                    .method("PROPFIND", null)
-                    .header("Authorization", Credentials.basic(
-                        DataStore.webdavUsername ?: "",
-                        DataStore.webdavPassword ?: ""
-                    ))
-                    .header("Depth", "0")
-                    .build()
-
-                var needCreateDir = false
-                client.newCall(propfindRequest).execute().use { response ->
-                    Logs.d("WebDAV backup - PROPFIND response: ${response.code}")
-                    when (response.code) {
-                        404 -> needCreateDir = true
-                        207 -> needCreateDir = false // 目录存在
-                        401 -> throw Exception("Authentication failed")
-                        else -> {
-                            if (!response.isSuccessful) {
-                                val errorBody = response.body?.string()
-                                Logs.e("WebDAV backup - PROPFIND error: $errorBody")
-                                throw Exception("Failed to check directory (${response.code}): ${response.message}")
-                            }
-                        }
+                var successCount = 0
+                val failures = mutableListOf<String>()
+                for (server in servers) {
+                    try {
+                        WebDAVClient.uploadBackup(server, backupData, fileName, client)
+                        successCount++
+                    } catch (e: Exception) {
+                        Logs.w("WebDAV backup failed for ${server.displayName()}", e)
+                        failures.add("${server.displayName()}: ${e.message ?: e.javaClass.simpleName}")
                     }
                 }
 
-                // 如果需要，创建目录
-                if (needCreateDir) {
-                    Logs.d("WebDAV backup - Creating directory")
-                    val mkcolRequest = Request.Builder()
-                        .url(dirUrl)
-                        .method("MKCOL", null)
-                        .header("Authorization", Credentials.basic(
-                            DataStore.webdavUsername ?: "",
-                            DataStore.webdavPassword ?: ""
-                        ))
-                        .build()
-
-                    client.newCall(mkcolRequest).execute().use { response ->
-                        if (!response.isSuccessful) {
-                            val errorBody = response.body?.string()
-                            Logs.e("WebDAV backup - MKCOL error: $errorBody")
-                            throw Exception("Failed to create directory (${response.code}): ${response.message}")
-                        }
-                    }
-                }
-
-                // 上传文件时使用正确的 Content-Type
-                val putRequest = Request.Builder()
-                    .url(fileUrl)
-                    .put(backupData.toRequestBody("application/zip".toMediaType()))
-                    .apply {
-                        header("Authorization", Credentials.basic(
-                            DataStore.webdavUsername ?: "",
-                            DataStore.webdavPassword ?: ""
-                        ))
-                    }
-                    .build()
-
-                client.newCall(putRequest).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        val errorBody = response.body?.string()
-                        Logs.e("WebDAV backup - PUT error: $errorBody")
-                        throw Exception("Upload failed (${response.code}): ${response.message}\n$errorBody")
-                    }
-                    Logs.d("WebDAV backup - Upload successful")
+                val message = when {
+                    failures.isEmpty() && servers.size == 1 ->
+                        app.getString(R.string.webdav_backup_success)
+                    failures.isEmpty() ->
+                        app.getString(R.string.webdav_backup_multi_success, successCount)
+                    successCount > 0 -> app.getString(
+                        R.string.webdav_backup_partial,
+                        successCount,
+                        failures.size,
+                        failures.joinToString("\n")
+                    )
+                    else -> app.getString(
+                        R.string.webdav_backup_failed,
+                        failures.joinToString("\n")
+                    )
                 }
 
                 onMainDispatcher {
-                    MessageStore.showMessage(activity, R.string.webdav_backup_success)
+                    MessageStore.showMessage(activity, message)
                 }
             } catch (e: Exception) {
-                isWebDAVBackup = false  // 确保发生异常时也重置标志
                 Logs.w(e)
 
                 val errorMessage = try {
@@ -316,7 +262,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
                 } catch (ex: Exception) {
                     "WebDAV backup failed: ${e.message ?: ""}"
                 }
-                
+
                 onMainDispatcher {
                     MessageStore.showMessage(activity, errorMessage)
                 }
@@ -326,7 +272,7 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         }
     }
 
-    private fun restoreFromWebDAV() {
+    private fun restoreFromWebDAV(config: WebDAVServerConfig) {
         if (isRestoreInProgress) {
             showMessage(R.string.restore_in_progress)
             return
@@ -335,118 +281,9 @@ class BackupFragment : NamedFragment(R.layout.layout_backup) {
         val activity = requireActivity()
         restoreJob = runOnDefaultDispatcher {
             try {
-                val client = OkHttpClient()
-                val baseUrl = DataStore.webdavServer!!.trimEnd('/')
-                val path = DataStore.webdavPath?.trim('/')?.takeIf { it.isNotEmpty() } ?: "Nekobox"
-
-                if (!baseUrl.startsWith("http://") && !baseUrl.startsWith("https://")) {
-                    throw Exception("Invalid server URL: must start with http:// or https://")
-                }
-
-                val baseHttpUrl = baseUrl.toHttpUrlOrNull()
-                    ?: throw Exception("Invalid server URL: $baseUrl")
-
-                val dirUrl = baseHttpUrl.newBuilder().apply {
-                    path.split('/').filter { it.isNotEmpty() }.forEach { segment ->
-                        addPathSegment(segment)
-                    }
-                }.build()
-
-                Logs.d("WebDAV restore - Directory URL: $dirUrl")
-
-                // 先列出目录内容找到最新的备份文件
-                val propfindRequest = Request.Builder()
-                    .url(dirUrl)
-                    .method("PROPFIND", null)
-                    .header("Authorization", Credentials.basic(
-                        DataStore.webdavUsername ?: "",
-                        DataStore.webdavPassword ?: ""
-                    ))
-                    .header("Depth", "1")
-                    .build()
-
-                // 获取最新的备份文件名
-                val latestBackup = client.newCall(propfindRequest).execute().use { response ->
-                    if (!response.isSuccessful && response.code != 207) {
-                        val errorBody = response.body?.string()
-                        Logs.e("WebDAV restore - PROPFIND error: $errorBody")
-                        throw Exception("Failed to list directory: ${response.message}")
-                    }
-
-                    val responseBody = response.body?.string() ?: throw Exception("Empty response")
-                    Logs.d("WebDAV restore - Directory listing: $responseBody")
-                    
-                    val patterns = listOf(
-                        """<D:href>[^<]*?nekobox_backup_[^<]*?\d{8}_\d{6}\.(json|zip)</D:href>""".toRegex(),
-                        """<d:href>[^<]*?nekobox_backup_[^<]*?\d{8}_\d{6}\.(json|zip)</d:href>""".toRegex(),
-                        """<href>[^<]*?nekobox_backup_[^<]*?\d{8}_\d{6}\.(json|zip)</href>""".toRegex()
-                    )
-                    
-                    val backupFiles = mutableListOf<String>()
-                    
-                    for (pattern in patterns) {
-                        val matches = pattern.findAll(responseBody)
-                        matches.forEach { match ->
-                            val href = match.value
-                            Logs.d("WebDAV restore - Found backup file with pattern ${pattern.pattern}: $href")
-                            val fileName = """nekobox_backup_[^<]*?\d{8}_\d{6}\.(json|zip)""".toRegex()
-                                .find(href)?.value
-                            if (fileName != null) {
-                                backupFiles.add(fileName)
-                            }
-                        }
-                        if (backupFiles.isNotEmpty()) break
-                    }
-                    
-                    Logs.d("WebDAV restore - Found ${backupFiles.size} backup files: ${backupFiles.joinToString()}")
-
-                    backupFiles.maxByOrNull { fileName ->
-                        """(\d{8}_\d{6})""".toRegex().find(fileName)?.value ?: ""
-                    } ?: throw Exception("No backup found")
-                }
-
-                // 下载最新的备份文件
-                val fileUrl = dirUrl.newBuilder()
-                    .addPathSegment(latestBackup)
-                    .build()
-                Logs.d("WebDAV restore - File URL: $fileUrl")
-
-                val getRequest = Request.Builder()
-                    .url(fileUrl)
-                    .get()
-                    .header("Authorization", Credentials.basic(
-                        DataStore.webdavUsername ?: "",
-                        DataStore.webdavPassword ?: ""
-                    ))
-                    .build()
-
-                val content = client.newCall(getRequest).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        val errorBody = response.body?.string()
-                        Logs.e("WebDAV restore - GET error: $errorBody")
-                        throw Exception("Download failed (${response.code}): ${response.message}")
-                    }
-                    response.body?.bytes() ?: throw Exception("Empty backup file")
-                }
-
-                Logs.d("WebDAV restore - Successfully downloaded backup file, size: ${content.size}")
-
-                // 根据文件类型处理内容
-                val backupContent = if (latestBackup.endsWith(".zip")) {
-                    // ZIP 文件处理
-                    ZipInputStream(content.inputStream()).use { zis ->
-                        zis.nextEntry?.let { entry ->
-                            if (entry.name.endsWith(".json")) {
-                                zis.readBytes().toString(Charsets.UTF_8)
-                            } else {
-                                throw Exception("Invalid backup file format")
-                            }
-                        } ?: throw Exception("Invalid backup file format")
-                    }
-                } else {
-                    // JSON 文件处理
-                    content.toString(Charsets.UTF_8)
-                }
+                val client = WebDAVClient.defaultClient()
+                val backupContent = WebDAVClient.downloadLatestBackup(config, client)
+                Logs.d("WebDAV restore - Successfully downloaded backup from ${config.displayName()}")
 
                 // 解析并导入备份数据
                 val json = JSONObject(backupContent)
